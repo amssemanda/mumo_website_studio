@@ -32,7 +32,9 @@ import './App.css';
 type EditorTab = 'business' | 'design' | 'catalogue' | 'highlights';
 
 function getPublicSlugFromPath(): string | null {
-  const match = window.location.pathname.match(/^\/s\/([^/]+)\/?$/);
+  const hashMatch = window.location.hash.match(/^#\/s\/([^/]+)\/?$/);
+  const pathMatch = window.location.pathname.match(/\/s\/([^/]+)\/?$/);
+  const match = hashMatch ?? pathMatch;
   if (!match) return null;
   try {
     return decodeURIComponent(match[1]);
@@ -40,7 +42,6 @@ function getPublicSlugFromPath(): string | null {
     return '';
   }
 }
-
 function MumoBrandWordmark() {
   return (
     <div className="mumo-brand-lockup">
@@ -468,8 +469,7 @@ function WebsiteStudio() {
     { id: 'highlights', label: 'Highlights', icon: 'sparkle' },
   ];
 
-  const liveSiteHref = `/s/${settings.siteSlug || 'mumo-site'}`;
-
+const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-site'}`;
   return (
     <div className="studio-shell">
       <div className="studio-dark-stage">
