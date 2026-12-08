@@ -4,11 +4,15 @@ import {
   getCatalogueNoun,
   isBeautyBusiness,
   isFoodBusiness,
+  isHospitalBusiness,
+  isHotelBusiness,
+  isRetailBusiness,
 } from '../data/presets';
 import {
   formatCurrency,
   formatPromoDates,
   resolveBusinessDetails,
+  resolveCatalogueGroups,
   resolveCatalogueItems,
   resolveHours,
 } from '../lib/website';
@@ -30,6 +34,88 @@ const FONT_STACKS: Record<FontChoice, string> = {
   'Playfair Display': "'Playfair Display', Georgia, serif",
   Manrope: "'Manrope', 'Segoe UI', sans-serif",
 };
+
+interface ItemImageGalleryProps {
+  images: string[];
+  alt: string;
+  brokenUrls: Record<string, true>;
+  onBroken: (url: string) => void;
+  fallbackIcon: 'bowl' | 'cup' | 'heart' | 'store' | 'sparkle';
+  fallbackTag: string;
+  toneClass: string;
+  badgeText?: string | null;
+}
+
+function ItemImageGallery({
+  images,
+  alt,
+  brokenUrls,
+  onBroken,
+  fallbackIcon,
+  fallbackTag,
+  toneClass,
+  badgeText,
+}: ItemImageGalleryProps) {
+  const [index, setIndex] = useState(0);
+  const validImages = images.filter((url) => Boolean(url && !brokenUrls[url]));
+  const safeIndex = validImages.length > 0 ? index % validImages.length : 0;
+  const activeUrl = validImages[safeIndex];
+
+  return (
+    <div className={`site-product-image ${toneClass}`}>
+      {activeUrl ? (
+        <>
+          <img
+            src={activeUrl}
+            alt={alt}
+            loading="lazy"
+            onError={() => onBroken(activeUrl)}
+          />
+          {validImages.length > 1 && (
+            <>
+              <button
+                type="button"
+                className="gallery-nav-btn gallery-prev"
+                aria-label="Previous photo"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIndex((prev) => (prev - 1 + validImages.length) % validImages.length);
+                }}
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                className="gallery-nav-btn gallery-next"
+                aria-label="Next photo"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIndex((prev) => (prev + 1) % validImages.length);
+                }}
+              >
+                ›
+              </button>
+              <div className="gallery-dots" aria-hidden="true">
+                {validImages.map((_, i) => (
+                  <span key={i} className={i === safeIndex ? 'active' : ''} />
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        <div className="product-editorial-fallback">
+          <span className="fallback-group-tag">{fallbackTag}</span>
+          <div className="product-art-mark">
+            <Icon name={fallbackIcon} size={28} />
+          </div>
+        </div>
+      )}
+
+      {badgeText && <span className="product-badge">{badgeText}</span>}
+    </div>
+  );
+}
 
 export function WebsitePreview({
   data,
@@ -57,14 +143,28 @@ export function WebsitePreview({
     return () => observer.disconnect();
   }, [onFrameResize]);
 
-  const businessType = data.organisation.businessType;
+  const info = resolveBusinessDetails(data, settings);
+  const businessType = info.businessType;
   const isFood = isFoodBusiness(businessType);
   const isBeauty = isBeautyBusiness(businessType);
-  const catalogueNoun = getCatalogueNoun(businessType);
+  const isHotel = isHotelBusiness(businessType);
+  const isHospital = isHospitalBusiness(businessType);
+  const isRetail = isRetailBusiness(businessType);
 
-  const info = resolveBusinessDetails(data, settings);
+  const catalogueNoun = getCatalogueNoun(businessType);
   const hours = resolveHours(data, settings);
+  const groups = resolveCatalogueGroups(data, settings);
   const items = resolveCatalogueItems(data, settings).filter((item) => item.available);
+
+  const templateKey = isFood
+    ? 'food'
+    : isBeauty
+      ? 'beauty'
+      : isHotel
+        ? 'hotel'
+        : isHospital
+          ? 'hospital'
+          : 'retail';
 
   const tabs = isFood
     ? [
@@ -74,7 +174,7 @@ export function WebsitePreview({
       ].filter((tab) => tab.id === 'all' || items.some((i) => tab.itemTypes.includes(i.itemType)))
     : [
         { id: 'all', name: `All ${catalogueNoun}`, groupId: '' },
-        ...data.groups
+        ...groups
           .filter((group) => items.some((item) => item.groupId === group.id))
           .map((group) => ({ id: group.id, name: group.name, groupId: group.id })),
       ];
@@ -126,21 +226,57 @@ export function WebsitePreview({
     ? 'CRAFTED FRESH DAILY'
     : isBeauty
       ? 'CAREFULLY CURATED TREATMENTS'
-      : 'IN-STORE SELECTION';
+      : isHotel
+        ? 'STAYS & ACCOMMODATION'
+        : isHospital
+          ? 'CLINICAL CARE & SPECIALISTS'
+          : 'CURATED STORE SELECTION';
 
   const sectionTitle = isFood
     ? 'Explore our menu'
     : isBeauty
       ? 'Signature services'
-      : 'Featured products';
+      : isHotel
+        ? 'Rooms & suites'
+        : isHospital
+          ? 'Medical departments & services'
+          : 'Featured products';
 
-  const ctaLabel = isFood ? 'View menu' : isBeauty ? 'Explore services' : 'Browse catalogue';
+  const ctaLabel = isFood
+    ? 'View menu'
+    : isBeauty
+      ? 'Explore services'
+      : isHotel
+        ? 'Explore rooms'
+        : isHospital
+          ? 'View departments'
+          : 'Shop catalogue';
+
+  const itemActionLabel = isBeauty
+    ? 'Book treatment'
+    : isHotel
+      ? 'Reserve room'
+      : isHospital
+        ? 'Book visit'
+        : isRetail
+          ? 'Order on WhatsApp'
+          : null;
+
   const telHref = info.phone ? `tel:${info.phone.replace(/[^\d+]/g, '')}` : null;
+
+  function buildItemWhatsappHref(itemName: string): string | null {
+    if (!info.whatsappHref) return null;
+    const sep = info.whatsappHref.includes('?') ? '&' : '?';
+    const text = encodeURIComponent(
+      `Hello ${info.businessName}, I would like to enquire about: ${itemName}`
+    );
+    return `${info.whatsappHref}${sep}text=${text}`;
+  }
 
   return (
     <div
       ref={frameRef}
-      className={`website-frame template-${isBeauty ? 'beauty' : isFood ? 'food' : 'catalogue'}`}
+      className={`website-frame template-${templateKey}`}
       style={themeVars}
     >
       {/* Top Navigation */}
@@ -175,7 +311,7 @@ export function WebsitePreview({
           {telHref && (
             <a className="site-call-pill" href={telHref}>
               <Icon name="phone" size={13} />
-              <span>Call</span>
+              <span>{isHospital ? 'Reception' : 'Call'}</span>
             </a>
           )}
           {info.whatsappHref && (
@@ -185,87 +321,199 @@ export function WebsitePreview({
               target="_blank"
               rel="noreferrer"
             >
-              <span>WhatsApp</span>
+              <span>{isHotel ? 'Book Stay' : isHospital ? 'Book Visit' : 'WhatsApp'}</span>
               <Icon name="arrow" size={13} />
             </a>
           )}
         </div>
       </header>
 
-      {/* Full-Width Editorial Hero */}
+      {/* Hero Section — Layout adapts distinctly per business type */}
       <div id="site-home">
-        <section
-          className={`site-hero ${hasHeroPhoto ? 'has-hero-image' : 'no-hero-image'}`}
-          style={
-            hasHeroPhoto
-              ? {
-                  backgroundImage: `linear-gradient(100deg, rgba(14, 18, 16, 0.84) 0%, rgba(14, 18, 16, 0.56) 52%, rgba(14, 18, 16, 0.22) 100%), url("${settings.heroImageUrl}")`,
-                }
-              : undefined
-          }
-        >
-          {hasHeroPhoto && (
-            <img
-              className="sr-only-img-probe"
-              src={settings.heroImageUrl}
-              alt=""
-              onError={() => markBroken(settings.heroImageUrl)}
-            />
-          )}
+        {isHospital ? (
+          /* HOSPITAL TEMPLATE: Clean clinical split header */
+          <section className="site-hero hospital-hero">
+            <div className="hero-copy">
+              <span className="site-kicker hospital-kicker">
+                <span className="site-kicker-dot" />
+                {info.branchName} · {BUSINESS_TYPE_LABELS[businessType]}
+              </span>
 
-          <div className="hero-copy">
-            <span className="site-kicker">
-              <span className="site-kicker-dot" />
-              {info.branchName} · {BUSINESS_TYPE_LABELS[businessType]}
-            </span>
+              <h1>{settings.tagline || info.businessName}</h1>
 
-            <h1>{settings.tagline || info.businessName}</h1>
+              <p className="hero-subcopy">
+                {settings.about ||
+                  `${info.businessName} — Trusted outpatient & specialist care in ${info.branchName}`}
+              </p>
 
-            <p className="hero-subcopy">
-              {settings.about ||
-                `${info.businessName} — ${info.address || info.branchName}`}
-            </p>
-
-            <div className="hero-cta-row">
-              {items.length > 0 && (
-                <a href="#site-catalogue" className="hero-primary-cta">
-                  <span>{ctaLabel}</span>
-                  <Icon name="arrow" size={15} />
-                </a>
-              )}
-              {info.directionsHref && (
-                <a
-                  href={info.directionsHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hero-secondary-cta"
-                >
-                  <Icon name="map" size={15} />
-                  <span>Directions</span>
-                </a>
-              )}
-              {info.whatsappHref && (
-                <a
-                  href={info.whatsappHref}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="hero-secondary-cta"
-                >
-                  <span>Message on WhatsApp</span>
-                </a>
-              )}
-            </div>
-          </div>
-
-          {!hasHeroPhoto && (
-            <div className="hero-editorial-badge" aria-hidden="true">
-              <div className="hero-monogram">
-                <Icon name={isFood ? 'bowl' : isBeauty ? 'heart' : 'store'} size={42} />
+              <div className="hero-cta-row">
+                {telHref && (
+                  <a href={telHref} className="hero-primary-cta">
+                    <Icon name="phone" size={15} />
+                    <span>Call Reception · {info.phone}</span>
+                  </a>
+                )}
+                {info.whatsappHref && (
+                  <a
+                    href={info.whatsappHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hero-secondary-cta hospital-secondary"
+                  >
+                    <span>Book Appointment</span>
+                  </a>
+                )}
+                {items.length > 0 && (
+                  <a href="#site-catalogue" className="hero-secondary-cta hospital-secondary">
+                    <span>{ctaLabel}</span>
+                  </a>
+                )}
               </div>
-              <span>{info.businessName}</span>
             </div>
-          )}
-        </section>
+
+            <div className="hospital-hero-media">
+              {hasHeroPhoto ? (
+                <img
+                  src={settings.heroImageUrl}
+                  alt={info.businessName}
+                  onError={() => markBroken(settings.heroImageUrl)}
+                />
+              ) : (
+                <div className="hospital-trust-card">
+                  <span className="hospital-cross-badge">+</span>
+                  <strong>Patient Care &amp; Diagnostics</strong>
+                  <small>Walk-ins &amp; scheduled consultations welcome</small>
+                </div>
+              )}
+            </div>
+          </section>
+        ) : isBeauty ? (
+          /* SALON / BEAUTY TEMPLATE: Soft split editorial showcase */
+          <section className="site-hero beauty-hero">
+            <div className="hero-copy">
+              <span className="site-kicker beauty-kicker">
+                <span className="site-kicker-dot" />
+                {info.branchName} · {BUSINESS_TYPE_LABELS[businessType]}
+              </span>
+
+              <h1>{settings.tagline || info.businessName}</h1>
+
+              <p className="hero-subcopy">
+                {settings.about || `${info.businessName} — ${info.address || info.branchName}`}
+              </p>
+
+              <div className="hero-cta-row">
+                {info.whatsappHref && (
+                  <a
+                    href={info.whatsappHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hero-primary-cta"
+                  >
+                    <span>Book via WhatsApp</span>
+                    <Icon name="arrow" size={15} />
+                  </a>
+                )}
+                {items.length > 0 && (
+                  <a href="#site-catalogue" className="hero-secondary-cta beauty-secondary">
+                    <span>{ctaLabel}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+
+            <div className="beauty-hero-frame">
+              {hasHeroPhoto ? (
+                <img
+                  src={settings.heroImageUrl}
+                  alt={info.businessName}
+                  onError={() => markBroken(settings.heroImageUrl)}
+                />
+              ) : (
+                <div className="hero-editorial-badge" aria-hidden="true">
+                  <div className="hero-monogram">
+                    <Icon name="heart" size={42} />
+                  </div>
+                  <span>{info.businessName}</span>
+                </div>
+              )}
+            </div>
+          </section>
+        ) : (
+          /* RESTAURANT, HOTEL & RETAIL HERO (styled distinctly via template-* CSS classes) */
+          <section
+            className={`site-hero ${hasHeroPhoto ? 'has-hero-image' : 'no-hero-image'}`}
+            style={
+              hasHeroPhoto
+                ? {
+                    backgroundImage: `linear-gradient(100deg, rgba(14, 18, 16, 0.84) 0%, rgba(14, 18, 16, 0.56) 52%, rgba(14, 18, 16, 0.22) 100%), url("${settings.heroImageUrl}")`,
+                  }
+                : undefined
+            }
+          >
+            {hasHeroPhoto && (
+              <img
+                className="sr-only-img-probe"
+                src={settings.heroImageUrl}
+                alt=""
+                onError={() => markBroken(settings.heroImageUrl)}
+              />
+            )}
+
+            <div className="hero-copy">
+              <span className="site-kicker">
+                <span className="site-kicker-dot" />
+                {info.branchName} · {BUSINESS_TYPE_LABELS[businessType]}
+              </span>
+
+              <h1>{settings.tagline || info.businessName}</h1>
+
+              <p className="hero-subcopy">
+                {settings.about ||
+                  `${info.businessName} — ${info.address || info.branchName}`}
+              </p>
+
+              <div className="hero-cta-row">
+                {items.length > 0 && (
+                  <a href="#site-catalogue" className="hero-primary-cta">
+                    <span>{ctaLabel}</span>
+                    <Icon name="arrow" size={15} />
+                  </a>
+                )}
+                {info.directionsHref && (
+                  <a
+                    href={info.directionsHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hero-secondary-cta"
+                  >
+                    <Icon name="map" size={15} />
+                    <span>Directions</span>
+                  </a>
+                )}
+                {info.whatsappHref && (
+                  <a
+                    href={info.whatsappHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="hero-secondary-cta"
+                  >
+                    <span>{isHotel ? 'Reserve on WhatsApp' : 'Message on WhatsApp'}</span>
+                  </a>
+                )}
+              </div>
+            </div>
+
+            {!hasHeroPhoto && (
+              <div className="hero-editorial-badge" aria-hidden="true">
+                <div className="hero-monogram">
+                  <Icon name={isFood ? 'bowl' : isHotel ? 'sparkle' : 'store'} size={42} />
+                </div>
+                <span>{info.businessName}</span>
+              </div>
+            )}
+          </section>
+        )}
 
         {/* Quick Contact Action Bar */}
         {(telHref || info.whatsappHref || info.directionsHref) && (
@@ -284,7 +532,13 @@ export function WebsitePreview({
                 className="quick-action-chip"
               >
                 <Icon name="sparkle" size={15} />
-                <span>Chat on WhatsApp</span>
+                <span>
+                  {isHotel
+                    ? 'Reservations WhatsApp'
+                    : isHospital
+                      ? 'Patient WhatsApp Desk'
+                      : 'Chat on WhatsApp'}
+                </span>
               </a>
             )}
             {info.directionsHref && (
@@ -307,7 +561,13 @@ export function WebsitePreview({
             {activePromotions.map((promo) => (
               <article key={promo.id} className="site-promotion-card">
                 <div className="promotion-copy">
-                  <span className="promotion-label">Special Offer</span>
+                  <span className="promotion-label">
+                    {isHotel
+                      ? 'Stay Package'
+                      : isHospital
+                        ? 'Health Campaign'
+                        : 'Special Offer'}
+                  </span>
                   <h3>{promo.name}</h3>
                   {promo.description && <p>{promo.description}</p>}
                 </div>
@@ -320,7 +580,7 @@ export function WebsitePreview({
           </section>
         )}
 
-        {/* Menu / Services / Catalogue Grid */}
+        {/* Catalogue Grid — Distinct card layout per business type */}
         {items.length > 0 && (
           <section className="site-menu-section" id="site-catalogue">
             <div className="site-section-heading">
@@ -350,68 +610,79 @@ export function WebsitePreview({
               </div>
             )}
 
-            <div className="site-product-grid">
+            <div className={`site-product-grid grid-${templateKey}`}>
               {sortedItems.map((item, idx) => {
-                const rawImg = settings.itemImages[item.id];
-                const hasImg = Boolean(rawImg && !brokenUrls[rawImg]);
-                const groupName = data.groups.find((g) => g.id === item.groupId)?.name;
+                const groupName = groups.find((g) => g.id === item.groupId)?.name;
                 const isFeatured = settings.featuredItemIds.includes(item.id);
+                const badgeText =
+                  isFeatured || item.isTopSeller
+                    ? isHotel
+                      ? 'Top Suite'
+                      : isHospital
+                        ? 'Popular Clinic'
+                        : isRetail
+                          ? 'Best Seller'
+                          : 'House Favourite'
+                    : null;
+
+                const fallbackIcon = isFood
+                  ? item.itemType === 'drink'
+                    ? 'cup'
+                    : 'bowl'
+                  : isBeauty
+                    ? 'heart'
+                    : isHotel || isHospital
+                      ? 'sparkle'
+                      : 'store';
+
+                const itemWhatsapp = buildItemWhatsappHref(item.name || 'Item');
 
                 return (
-                  <article key={item.id} className="site-product-card">
-                    <div className={`site-product-image product-tone-${idx % 3}`}>
-                      {hasImg ? (
-                        <img
-                          src={rawImg}
-                          alt={item.name}
-                          loading="lazy"
-                          onError={() => markBroken(rawImg)}
-                        />
-                      ) : (
-                        <div className="product-editorial-fallback">
-                          <span className="fallback-group-tag">{groupName || catalogueNoun}</span>
-                          <div className="product-art-mark">
-                            <Icon
-                              name={
-                                isFood
-                                  ? item.itemType === 'drink'
-                                    ? 'cup'
-                                    : 'bowl'
-                                  : isBeauty
-                                    ? 'heart'
-                                    : 'store'
-                              }
-                              size={28}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {(isFeatured || item.isTopSeller) && (
-                        <span className="product-badge">
-                          {item.isTopSeller ? 'House Favourite' : 'Featured'}
-                        </span>
-                      )}
-                    </div>
+                  <article key={item.id} className={`site-product-card card-${templateKey}`}>
+                    <ItemImageGallery
+                      images={item.images}
+                      alt={item.name}
+                      brokenUrls={brokenUrls}
+                      onBroken={markBroken}
+                      fallbackIcon={fallbackIcon}
+                      fallbackTag={groupName || catalogueNoun}
+                      toneClass={`product-tone-${idx % 3}`}
+                      badgeText={badgeText}
+                    />
 
                     <div className="site-product-info">
                       <div className="product-card-kickers">
                         <span>{groupName || catalogueNoun}</span>
-                        {isBeauty && item.durationMinutes && (
+                        {(isBeauty || isHospital) && item.durationMinutes && (
                           <span className="duration-tag">{item.durationMinutes} min</span>
                         )}
                       </div>
 
                       <div className="product-name-price">
-                        <h4>{item.name}</h4>
+                        <h4>{item.name || 'Untitled'}</h4>
                         {settings.showPrices && (
-                          <strong>{formatCurrency(data.branch.currency, item.price)}</strong>
+                          <strong>
+                            {formatCurrency(data.branch.currency, item.price)}
+                            {item.unitLabel ? (
+                              <small className="price-unit"> {item.unitLabel}</small>
+                            ) : null}
+                          </strong>
                         )}
                       </div>
 
                       {item.description && <p>{item.description}</p>}
 
-                      {!isBeauty && item.stockStatus && (
+                      {isHotel && item.amenities && item.amenities.length > 0 && (
+                        <div className="amenities-row">
+                          {item.amenities.map((amenity) => (
+                            <span key={amenity} className="amenity-pill">
+                              {amenity}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      {isRetail && item.stockStatus && (
                         <span className={`site-item-detail stock-${item.stockStatus}`}>
                           {item.stockStatus === 'in_stock'
                             ? 'In stock'
@@ -419,6 +690,18 @@ export function WebsitePreview({
                               ? 'Low stock'
                               : 'Out of stock'}
                         </span>
+                      )}
+
+                      {itemActionLabel && itemWhatsapp && (
+                        <a
+                          href={itemWhatsapp}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="card-action-link"
+                        >
+                          <span>{itemActionLabel}</span>
+                          <Icon name="arrow" size={13} />
+                        </a>
                       )}
                     </div>
                   </article>
@@ -432,7 +715,9 @@ export function WebsitePreview({
         {settings.about && (
           <section className="site-story-section" id="site-story">
             <div className="site-story-inner">
-              <span className="site-overline">OUR STORY · {info.businessName.toUpperCase()}</span>
+              <span className="site-overline">
+                {isHospital ? 'ABOUT OUR CARE' : 'OUR STORY'} · {info.businessName.toUpperCase()}
+              </span>
               <h3>Made for {info.branchName}</h3>
               <p>{settings.about}</p>
             </div>
@@ -448,7 +733,14 @@ export function WebsitePreview({
                   <Icon name="clock" size={18} />
                 </span>
                 <div>
-                  <span>OPENING HOURS · {data.branch.timezone}</span>
+                  <span>
+                    {isHotel
+                      ? 'RECEPTION & CHECK-IN'
+                      : isHospital
+                        ? 'CLINIC & EMERGENCY HOURS'
+                        : 'OPENING HOURS'}{' '}
+                    · {data.branch.timezone}
+                  </span>
                   <div className="site-hours-list">
                     {hours.map((h) => (
                       <div key={h.dayOfWeek} className="site-hour-line">

@@ -4,10 +4,11 @@ import { SOCIAL_PLATFORMS } from '../data/presets';
 import type {
   BusinessHour,
   CatalogueItem,
+  ItemOverride,
+  MenuGroup,
   MumoWorkspaceData,
   PublicationStatus,
   PublishedWebsitePayload,
-  
   WebsiteSettings,
 } from '../types';
 import { isSupabaseConfigured, supabase } from './supabase';
@@ -18,6 +19,19 @@ const ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 const DEMO_DRAFT_STORAGE_KEY = 'mumo_studio_demo_drafts_v1';
 const DEMO_PUBLISHED_STORAGE_KEY = 'mumo_studio_demo_published_v1';
+
+const CUSTOM_ITEMS_META_KEY = '__customItems';
+const CUSTOM_GROUPS_META_KEY = '__customGroups';
+
+const STANDARD_WEEK_DAYS: Array<{ dayOfWeek: number; day: string }> = [
+  { dayOfWeek: 1, day: 'Monday' },
+  { dayOfWeek: 2, day: 'Tuesday' },
+  { dayOfWeek: 3, day: 'Wednesday' },
+  { dayOfWeek: 4, day: 'Thursday' },
+  { dayOfWeek: 5, day: 'Friday' },
+  { dayOfWeek: 6, day: 'Saturday' },
+  { dayOfWeek: 0, day: 'Sunday' },
+];
 
 interface DemoPublicationRecord {
   payload: PublishedWebsitePayload;
@@ -66,6 +80,48 @@ export function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+function normalizeItemImages(
+  raw: Record<string, string | string[]> | undefined | null
+): Record<string, string[]> {
+  if (!raw) return {};
+  const normalized: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (Array.isArray(value)) {
+      const cleaned = value.filter((url): url is string => typeof url === 'string' && url.length > 0);
+      if (cleaned.length > 0) normalized[key] = cleaned;
+    } else if (typeof value === 'string' && value.length > 0) {
+      normalized[key] = [value];
+    }
+  }
+  return normalized;
+}
+
+function extractCustomMeta(rawOverrides: Record<string, unknown> | null | undefined): {
+  itemOverrides: Record<string, ItemOverride>;
+  customItems: CatalogueItem[];
+  customGroups: MenuGroup[];
+} {
+  if (!rawOverrides || typeof rawOverrides !== 'object') {
+    return { itemOverrides: {}, customItems: [], customGroups: [] };
+  }
+
+  const copy: Record<string, ItemOverride> = {};
+  let customItems: CatalogueItem[] = [];
+  let customGroups: MenuGroup[] = [];
+
+  for (const [key, val] of Object.entries(rawOverrides)) {
+    if (key === CUSTOM_ITEMS_META_KEY && Array.isArray(val)) {
+      customItems = val as CatalogueItem[];
+    } else if (key === CUSTOM_GROUPS_META_KEY && Array.isArray(val)) {
+      customGroups = val as MenuGroup[];
+    } else if (val && typeof val === 'object') {
+      copy[key] = val as ItemOverride;
+    }
+  }
+
+  return { itemOverrides: copy, customItems, customGroups };
+}
+
 function mergeSettingsWithDefaults(
   raw: Partial<WebsiteSettings> | null | undefined,
   mumoData: MumoWorkspaceData
@@ -78,7 +134,6 @@ function mergeSettingsWithDefaults(
     ...raw,
     siteSlug: slugify(raw.siteSlug || base.siteSlug) || base.siteSlug,
     businessOverrides: {
-      ...base.businessOverrides,
       ...(raw.businessOverrides ?? {}),
     },
     socialOverrides: {
@@ -87,7 +142,11 @@ function mergeSettingsWithDefaults(
     },
     hoursOverrides: raw.hoursOverrides ?? {},
     itemOverrides: raw.itemOverrides ?? {},
-    itemImages: raw.itemImages ?? {},
+    itemImages: normalizeItemImages(
+      raw.itemImages as Record<string, string | string[]> | undefined
+    ),
+    customGroups: Array.isArray(raw.customGroups) ? raw.customGroups : [],
+    customItems: Array.isArray(raw.customItems) ? raw.customItems : [],
     featuredItemIds: Array.isArray(raw.featuredItemIds)
       ? raw.featuredItemIds
       : base.featuredItemIds,
@@ -142,6 +201,8 @@ export async function loadWebsiteDraft(
     };
   }
 
+  const extracted = extractCustomMeta(data.item_overrides);
+
   const mapped: Partial<WebsiteSettings> = {
     siteSlug: data.site_slug,
     presetId: data.preset_id,
@@ -160,8 +221,10 @@ export async function loadWebsiteDraft(
     businessOverrides: data.business_overrides ?? {},
     socialOverrides: data.social_overrides ?? {},
     hoursOverrides: data.hours_overrides ?? {},
-    itemOverrides: data.item_overrides ?? {},
-    itemImages: data.item_images ?? {},
+    itemOverrides: extracted.itemOverrides,
+    itemImages: normalizeItemImages(data.item_images),
+    customGroups: Array.isArray(data.custom_groups) ? data.custom_groups : extracted.customGroups,
+    customItems: Array.isArray(data.custom_items) ? data.custom_items : extracted.customItems,
     featuredItemIds: data.featured_item_ids ?? [],
     featuredPromotionIds: data.featured_promotion_ids ?? [],
   };
@@ -206,7 +269,7 @@ async function uploadWebsiteImage(
 
   const ext =
     file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
-  const safeSlot = slot.replace(/[^a-z0-9_-]/gi, '-');
+  const safeSlot = slot.replace(/[^a-z0-9_-]/gi, '-').slice(0, 60);
   const path = `${userId}/${branchId}/${safeSlot}-${Date.now()}.${ext}`;
 
   const { error: uploadError } = await supabase.storage
@@ -221,6 +284,30 @@ async function uploadWebsiteImage(
 
   const { data } = supabase.storage.from(IMAGE_BUCKET).getPublicUrl(path);
   return data.publicUrl;
+}
+
+function applyUploadedItemImage(
+  itemImages: Record<string, string[]>,
+  slot: string,
+  resolvedUrl: string
+): void {
+  const rest = slot.slice(5); // strip 'item:'
+  const sepIndex = rest.indexOf('::');
+  const itemId = sepIndex >= 0 ? rest.slice(0, sepIndex) : rest;
+  const previewToken = sepIndex >= 0 ? rest.slice(sepIndex + 2) : null;
+
+  const existing = [...(itemImages[itemId] ?? [])];
+  if (previewToken) {
+    const tokenIndex = existing.indexOf(previewToken);
+    if (tokenIndex >= 0) {
+      existing[tokenIndex] = resolvedUrl;
+    } else {
+      existing.push(resolvedUrl);
+    }
+  } else {
+    existing.push(resolvedUrl);
+  }
+  itemImages[itemId] = existing;
 }
 
 export async function saveWebsiteDraft(
@@ -241,7 +328,7 @@ export async function saveWebsiteDraft(
   const nextSettings: WebsiteSettings = {
     ...settings,
     siteSlug: cleanSlug,
-    itemImages: { ...settings.itemImages },
+    itemImages: normalizeItemImages(settings.itemImages),
   };
 
   for (const [slot, file] of Object.entries(pendingFiles)) {
@@ -251,10 +338,15 @@ export async function saveWebsiteDraft(
     } else if (slot === 'hero') {
       nextSettings.heroImageUrl = publicUrl;
     } else if (slot.startsWith('item:')) {
-      const itemId = slot.slice(5);
-      nextSettings.itemImages[itemId] = publicUrl;
+      applyUploadedItemImage(nextSettings.itemImages, slot, publicUrl);
     }
   }
+
+  const packedItemOverrides: Record<string, unknown> = {
+    ...nextSettings.itemOverrides,
+    [CUSTOM_ITEMS_META_KEY]: nextSettings.customItems ?? [],
+    [CUSTOM_GROUPS_META_KEY]: nextSettings.customGroups ?? [],
+  };
 
   const { error } = await supabase.from('website_sites').upsert(
     {
@@ -277,7 +369,7 @@ export async function saveWebsiteDraft(
       business_overrides: nextSettings.businessOverrides,
       social_overrides: nextSettings.socialOverrides,
       hours_overrides: nextSettings.hoursOverrides,
-      item_overrides: nextSettings.itemOverrides,
+      item_overrides: packedItemOverrides,
       item_images: nextSettings.itemImages,
       featured_item_ids: nextSettings.featuredItemIds,
       featured_promotion_ids: nextSettings.featuredPromotionIds,
@@ -325,7 +417,7 @@ export function loadDemoWorkspace(profileKey: DemoProfileKey): {
   exists: boolean;
   publication: PublicationStatus;
 } {
-  const mumoData = DEMO_PROFILES[profileKey];
+  const mumoData = DEMO_PROFILES[profileKey] ?? DEMO_PROFILES.restaurant;
   const drafts = readJsonStorage<
     Record<string, { exists: boolean; settings: Partial<WebsiteSettings> }>
   >(DEMO_DRAFT_STORAGE_KEY, {});
@@ -372,7 +464,7 @@ export async function saveDemoDraft(
   const nextSettings: WebsiteSettings = {
     ...settings,
     siteSlug: slugify(settings.siteSlug) || createInitialWebsiteSettings(mumoData).siteSlug,
-    itemImages: { ...settings.itemImages },
+    itemImages: normalizeItemImages(settings.itemImages),
   };
 
   for (const [slot, file] of Object.entries(pendingFiles)) {
@@ -382,7 +474,7 @@ export async function saveDemoDraft(
     } else if (slot === 'hero') {
       nextSettings.heroImageUrl = dataUrl;
     } else if (slot.startsWith('item:')) {
-      nextSettings.itemImages[slot.slice(5)] = dataUrl;
+      applyUploadedItemImage(nextSettings.itemImages, slot, dataUrl);
     }
   }
 
@@ -452,10 +544,21 @@ export async function loadPublishedWebsite(
     });
     if (error) throw new Error(error.message);
     if (!data) return null;
-    const payload = data as PublishedWebsitePayload;
+    const rawPayload = data as PublishedWebsitePayload;
+    const extracted = extractCustomMeta(
+      rawPayload.settings?.itemOverrides as Record<string, unknown> | undefined
+    );
     return {
-      ...payload,
-      settings: mergeSettingsWithDefaults(payload.settings, payload),
+      ...rawPayload,
+      settings: mergeSettingsWithDefaults(
+        {
+          ...rawPayload.settings,
+          itemOverrides: extracted.itemOverrides,
+          customItems: rawPayload.settings?.customItems ?? extracted.customItems,
+          customGroups: rawPayload.settings?.customGroups ?? extracted.customGroups,
+        },
+        rawPayload
+      ),
     };
   }
 
@@ -478,15 +581,24 @@ export async function loadPublishedWebsite(
       };
       publishedMap[cleanSlug] = updated;
       writeJsonStorage(DEMO_PUBLISHED_STORAGE_KEY, publishedMap);
-      return updated.payload;
+      return {
+        ...updated.payload,
+        settings: mergeSettingsWithDefaults(updated.payload.settings, updated.payload),
+      };
     }
-    return record.payload;
+    return {
+      ...record.payload,
+      settings: mergeSettingsWithDefaults(record.payload.settings, record.payload),
+    };
   }
 
-  // Fallback prebuilt demo URLs so /s/acacia-table-roastery-kololo-flagship or /s/mumo-cafe works out of the box
+  // Fallback prebuilt demo URLs so default slugs or /s/mumo-cafe work out of the box
   for (const profile of Object.values(DEMO_PROFILES)) {
     const defaults = createInitialWebsiteSettings(profile, { withDemoMedia: true });
-    if (defaults.siteSlug === cleanSlug || (cleanSlug === 'mumo-cafe' && profile.organisation.businessType === 'restaurant')) {
+    if (
+      defaults.siteSlug === cleanSlug ||
+      (cleanSlug === 'mumo-cafe' && profile.organisation.businessType === 'restaurant')
+    ) {
       return {
         ...profile,
         settings: { ...defaults, siteSlug: cleanSlug },
@@ -531,11 +643,18 @@ export function buildDirectionsHref(directionsUrl: string, address: string): str
 }
 
 export function resolveBusinessDetails(data: MumoWorkspaceData, settings: WebsiteSettings) {
-  const businessName = settings.businessOverrides.businessName || data.organisation.businessName;
-  const branchName = settings.businessOverrides.branchName || data.branch.branchName;
-  const address = settings.businessOverrides.address || data.branch.address;
-  const phone = settings.businessOverrides.phone || data.branch.phone;
-  const email = settings.businessOverrides.email || data.branch.email;
+  const businessName =
+    settings.businessOverrides.businessName?.trim() || data.organisation.businessName;
+  const branchName =
+    settings.businessOverrides.branchName?.trim() || data.branch.branchName;
+  const address =
+    settings.businessOverrides.address?.trim() || data.branch.address;
+  const phone =
+    settings.businessOverrides.phone?.trim() || data.branch.phone;
+  const email =
+    settings.businessOverrides.email?.trim() || data.branch.email;
+  const businessType =
+    settings.businessOverrides.businessType ?? data.organisation.businessType;
   const whatsappRaw = settings.whatsapp || phone;
   const whatsappHref = buildWhatsappHref(whatsappRaw);
   const directionsHref = buildDirectionsHref(settings.directionsUrl, address);
@@ -552,6 +671,7 @@ export function resolveBusinessDetails(data: MumoWorkspaceData, settings: Websit
     address,
     phone,
     email,
+    businessType,
     whatsappRaw,
     whatsappHref,
     directionsHref,
@@ -567,19 +687,32 @@ export function resolveHours(
   data: MumoWorkspaceData,
   settings: WebsiteSettings
 ): ResolvedBusinessHour[] {
-  return data.hours.map((hour) => {
-    const override = settings.hoursOverrides[hour.dayOfWeek];
+  const hoursByDay = new Map<number, BusinessHour>();
+  for (const hour of data.hours) {
+    hoursByDay.set(hour.dayOfWeek, hour);
+  }
+
+  return STANDARD_WEEK_DAYS.map(({ dayOfWeek, day }) => {
+    const baseHour: BusinessHour = hoursByDay.get(dayOfWeek) ?? {
+      dayOfWeek,
+      day,
+      isOpen: false,
+      open: '09:00',
+      close: '17:00',
+    };
+
+    const override = settings.hoursOverrides[dayOfWeek];
     if (!override) {
-      return { ...hour, isOverridden: false };
+      return { ...baseHour, isOverridden: false };
     }
-    const isOpen = override.isOpen ?? hour.isOpen;
-    const open = override.open ?? hour.open;
-    const close = override.close ?? hour.close;
+    const isOpen = override.isOpen ?? baseHour.isOpen;
+    const open = override.open ?? baseHour.open;
+    const close = override.close ?? baseHour.close;
     const isOverridden =
-      isOpen !== hour.isOpen || open !== hour.open || close !== hour.close;
+      isOpen !== baseHour.isOpen || open !== baseHour.open || close !== baseHour.close;
 
     return {
-      ...hour,
+      ...baseHour,
       isOpen,
       open,
       close,
@@ -588,18 +721,35 @@ export function resolveHours(
   });
 }
 
+export function resolveCatalogueGroups(
+  data: MumoWorkspaceData,
+  settings: WebsiteSettings
+): MenuGroup[] {
+  const customGroups = settings.customGroups ?? [];
+  const merged = [...data.groups, ...customGroups];
+  return merged.sort((a, b) => a.sortOrder - b.sortOrder);
+}
+
 export interface ResolvedCatalogueItem extends CatalogueItem {
   isOverridden: boolean;
+  isCustom?: boolean;
+  images: string[];
 }
 
 export function resolveCatalogueItems(
   data: MumoWorkspaceData,
   settings: WebsiteSettings
 ): ResolvedCatalogueItem[] {
-  return data.items.map((item) => {
+  const normalizedImages = normalizeItemImages(
+    settings.itemImages as Record<string, string | string[]> | undefined
+  );
+
+  const posItems: ResolvedCatalogueItem[] = data.items.map((item) => {
     const override = settings.itemOverrides[item.id];
+    const images = normalizedImages[item.id] ?? [];
+
     if (!override) {
-      return { ...item, isOverridden: false };
+      return { ...item, isOverridden: false, isCustom: false, images };
     }
 
     const name = override.name !== undefined && override.name !== '' ? override.name : item.name;
@@ -611,12 +761,22 @@ export function resolveCatalogueItems(
         : item.price;
     const available =
       override.available !== undefined ? override.available : item.available;
+    const durationMinutes =
+      override.durationMinutes !== undefined ? override.durationMinutes : item.durationMinutes;
+    const stockStatus =
+      override.stockStatus !== undefined ? override.stockStatus : item.stockStatus;
+    const amenities =
+      override.amenities !== undefined ? override.amenities : item.amenities;
+    const unitLabel =
+      override.unitLabel !== undefined ? override.unitLabel : item.unitLabel;
 
     const isOverridden =
       name !== item.name ||
       description !== item.description ||
       price !== item.price ||
-      available !== item.available;
+      available !== item.available ||
+      durationMinutes !== item.durationMinutes ||
+      stockStatus !== item.stockStatus;
 
     return {
       ...item,
@@ -624,9 +784,24 @@ export function resolveCatalogueItems(
       description,
       price,
       available,
+      durationMinutes,
+      stockStatus,
+      amenities,
+      unitLabel,
       isOverridden,
+      isCustom: false,
+      images,
     };
   });
+
+  const customItems: ResolvedCatalogueItem[] = (settings.customItems ?? []).map((item) => ({
+    ...item,
+    isOverridden: false,
+    isCustom: true,
+    images: normalizedImages[item.id] ?? [],
+  }));
+
+  return [...posItems, ...customItems];
 }
 
 export function formatCurrency(currency: string, amount: number): string {

@@ -1,6 +1,7 @@
-import type { BusinessType, StylePreset } from '../types';
+import type { BusinessCategory, BusinessType, StylePreset } from '../types';
 
 export const STYLE_PRESETS: StylePreset[] = [
+  // Food & Hospitality (Restaurants / Cafés)
   {
     id: 'kampala-bistro',
     name: 'Kampala Bistro',
@@ -34,6 +35,8 @@ export const STYLE_PRESETS: StylePreset[] = [
     textColor: '#1d1d1f',
     fontFamily: 'DM Sans',
   },
+
+  // Beauty & Wellness (Salons / Barbershops)
   {
     id: 'studio-glow',
     name: 'Serene Studio',
@@ -56,6 +59,56 @@ export const STYLE_PRESETS: StylePreset[] = [
     textColor: '#1a1e22',
     fontFamily: 'Manrope',
   },
+
+  // Hotels & Lodges
+  {
+    id: 'safari-lodge',
+    name: 'Safari Lodge',
+    subtitle: 'Savannah olive & warm brass',
+    recommendedFor: ['hotel'],
+    primaryColor: '#283618',
+    accentColor: '#bc6c25',
+    backgroundColor: '#fefae0',
+    textColor: '#1f2416',
+    fontFamily: 'Playfair Display',
+  },
+  {
+    id: 'lakefront-suite',
+    name: 'Lakefront Suite',
+    subtitle: 'Midnight navy & warm sand',
+    recommendedFor: ['hotel'],
+    primaryColor: '#0f2942',
+    accentColor: '#d4a373',
+    backgroundColor: '#f8fafc',
+    textColor: '#0f172a',
+    fontFamily: 'Lora',
+  },
+
+  // Hospitals & Clinics
+  {
+    id: 'medicare-teal',
+    name: 'MediCare Teal',
+    subtitle: 'Clinical teal & pure ice',
+    recommendedFor: ['hospital'],
+    primaryColor: '#0f766e',
+    accentColor: '#0284c7',
+    backgroundColor: '#f4fbfa',
+    textColor: '#0f172a',
+    fontFamily: 'DM Sans',
+  },
+  {
+    id: 'lifeline-clinic',
+    name: 'Lifeline Clinic',
+    subtitle: 'Trust blue & calm mint',
+    recommendedFor: ['hospital'],
+    primaryColor: '#1d4ed8',
+    accentColor: '#0d9488',
+    backgroundColor: '#f8fafc',
+    textColor: '#1e293b',
+    fontFamily: 'Manrope',
+  },
+
+  // Retail & Shops
   {
     id: 'urban-market',
     name: 'Urban Market',
@@ -67,17 +120,36 @@ export const STYLE_PRESETS: StylePreset[] = [
     textColor: '#182432',
     fontFamily: 'Manrope',
   },
+  {
+    id: 'urban-boutique',
+    name: 'Urban Boutique',
+    subtitle: 'Charcoal slate & coral pop',
+    recommendedFor: ['retail'],
+    primaryColor: '#1e293b',
+    accentColor: '#e11d48',
+    backgroundColor: '#ffffff',
+    textColor: '#0f172a',
+    fontFamily: 'DM Sans',
+  },
 ];
 
-export function getPresetCategory(businessType: BusinessType): 'food' | 'beauty' | 'retail' {
+export function getPresetCategory(businessType: BusinessType): BusinessCategory {
   if (businessType === 'restaurant' || businessType === 'cafe') return 'food';
   if (businessType === 'salon' || businessType === 'barbershop') return 'beauty';
+  if (businessType === 'hotel') return 'hotel';
+  if (businessType === 'hospital') return 'hospital';
   return 'retail';
+}
+
+export function getPresetsForBusinessType(businessType: BusinessType): StylePreset[] {
+  const category = getPresetCategory(businessType);
+  const matching = STYLE_PRESETS.filter((preset) => preset.recommendedFor?.includes(category));
+  return matching.length > 0 ? matching : STYLE_PRESETS;
 }
 
 export function getDefaultPreset(businessType: BusinessType): StylePreset {
   const category = getPresetCategory(businessType);
   return (
-    STYLE_PRESETS.find((preset) => preset.recommendedFor.includes(category)) ?? STYLE_PRESETS[0]
+    STYLE_PRESETS.find((preset) => preset.recommendedFor?.includes(category)) ?? STYLE_PRESETS[0]
   );
 }

@@ -1,15 +1,17 @@
-
 export type BusinessType =
   | 'restaurant'
   | 'cafe'
+  | 'hotel'
   | 'salon'
   | 'barbershop'
+  | 'hospital'
   | 'retail'
   | 'pharmacy'
   | 'supermarket'
   | 'hardware'
   | 'wholesale';
 
+export type BusinessCategory = 'food' | 'beauty' | 'hotel' | 'hospital' | 'retail';
 
 export type FontFamily = 'DM Sans' | 'Lora' | 'Playfair Display' | 'Manrope';
 export type FontChoice = FontFamily;
@@ -34,7 +36,7 @@ export interface HoursOverride {
 export interface MenuGroup {
   id: string;
   name: string;
-  kind: 'food' | 'drinks' | 'services' | 'products';
+  kind: 'food' | 'drinks' | 'services' | 'products' | 'rooms' | 'departments';
   sortOrder: number;
 }
 
@@ -44,11 +46,13 @@ export interface CatalogueItem {
   name: string;
   description: string;
   price: number;
-  itemType: 'dish' | 'drink' | 'service' | 'product';
+  itemType: 'dish' | 'drink' | 'service' | 'product' | 'room' | 'treatment';
   durationMinutes: number | null;
   available: boolean;
   stockStatus: 'in_stock' | 'low_stock' | 'out_of_stock' | null;
   isTopSeller: boolean;
+  amenities?: string[];
+  unitLabel?: string;
 }
 
 export interface ItemOverride {
@@ -56,6 +60,10 @@ export interface ItemOverride {
   description?: string;
   price?: number;
   available?: boolean;
+  durationMinutes?: number | null;
+  stockStatus?: 'in_stock' | 'low_stock' | 'out_of_stock' | null;
+  amenities?: string[];
+  unitLabel?: string;
 }
 
 export interface Promotion {
@@ -92,11 +100,12 @@ export interface MumoWorkspaceData {
 }
 
 export interface BusinessOverrides {
-  businessName: string;
-  branchName: string;
-  address: string;
-  phone: string;
-  email: string;
+  businessName?: string;
+  branchName?: string;
+  address?: string;
+  phone?: string;
+  email?: string;
+  businessType?: BusinessType;
 }
 
 export interface WebsiteSettings {
@@ -118,7 +127,9 @@ export interface WebsiteSettings {
   socialOverrides: SocialLinks;
   hoursOverrides: Record<number, HoursOverride>;
   itemOverrides: Record<string, ItemOverride>;
-  itemImages: Record<string, string>;
+  itemImages: Record<string, string[]>;
+  customGroups?: MenuGroup[];
+  customItems?: CatalogueItem[];
   featuredItemIds: string[];
   featuredPromotionIds: string[];
 }
@@ -136,7 +147,7 @@ export interface StylePreset {
   id: string;
   name: string;
   subtitle: string;
-  recommendedFor?: ('food' | 'beauty' | 'retail')[];
+  recommendedFor?: BusinessCategory[];
   primaryColor: string;
   accentColor: string;
   backgroundColor: string;

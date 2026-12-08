@@ -16,6 +16,7 @@ export function PublicSite({ siteSlug }: PublicSiteProps) {
     let active = true;
     setPayload(undefined);
     setError('');
+    setActiveCategory('all');
 
     loadPublishedWebsite(siteSlug)
       .then((result) => {
@@ -47,7 +48,7 @@ export function PublicSite({ siteSlug }: PublicSiteProps) {
       <main className="public-state">
         <h1>Website unavailable</h1>
         <p>{error}</p>
-        <a href="/" className="button button-secondary">
+        <a href={import.meta.env.BASE_URL} className="button button-secondary">
           Back to Website Studio
         </a>
       </main>
@@ -63,7 +64,7 @@ export function PublicSite({ siteSlug }: PublicSiteProps) {
       <main className="public-state">
         <h1>Website not found</h1>
         <p>This website address has not been published yet.</p>
-        <a href="/" className="button button-secondary">
+        <a href={import.meta.env.BASE_URL} className="button button-secondary">
           Open Website Studio
         </a>
       </main>

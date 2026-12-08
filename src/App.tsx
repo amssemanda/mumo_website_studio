@@ -11,7 +11,14 @@ import { PublicSite } from './components/PublicSite';
 import { WebsitePreview } from './components/WebsitePreview';
 import { DEMO_PROFILES, type DemoProfileKey } from './data/demoData';
 import { createInitialWebsiteSettings } from './data/demoWebsite';
-import { BUSINESS_TYPE_LABELS, getCatalogueNoun, getTemplateSubtitle } from './data/presets';
+import {
+  BUSINESS_TYPE_LABELS,
+  WEBSITE_TEMPLATES,
+  getBusinessCategory,
+  getCatalogueNoun,
+  getTemplateSubtitle,
+} from './data/presets';
+import { getDefaultPreset } from './lib/presets';
 import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
   ensureMumoWorkspaceProvisioned,
@@ -26,10 +33,10 @@ import {
   saveWebsiteDraft,
   validateImageFile,
 } from './lib/website';
-import type { MumoWorkspaceData, WebsiteSettings } from './types';
+import type { BusinessCategory, MumoWorkspaceData, WebsiteSettings } from './types';
 import './App.css';
 
-type EditorTab = 'business' | 'design' | 'catalogue' | 'highlights';
+type EditorTab = 'design' | 'business' | 'catalogue' | 'highlights';
 
 function getPublicSlugFromPath(): string | null {
   const hashMatch = window.location.hash.match(/^#\/s\/([^/]+)\/?$/);
@@ -42,6 +49,7 @@ function getPublicSlugFromPath(): string | null {
     return '';
   }
 }
+
 function MumoBrandWordmark() {
   return (
     <div className="mumo-brand-lockup">
@@ -97,6 +105,7 @@ function WebsiteStudio() {
   const [savedExists, setSavedExists] = useState(() =>
     isDemoMode ? loadDemoWorkspace('restaurant').exists : false
   );
+  const [selectedStartTemplate, setSelectedStartTemplate] = useState<BusinessCategory>('food');
   const [isDirty, setIsDirty] = useState(false);
   const [syncedUserId, setSyncedUserId] = useState<string | null>(null);
 
@@ -110,8 +119,8 @@ function WebsiteStudio() {
   const [publishAtInput, setPublishAtInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // UI & preview state
-  const [activeTab, setActiveTab] = useState<EditorTab>('business');
+  // UI & preview state — open Template & design FIRST
+  const [activeTab, setActiveTab] = useState<EditorTab>('design');
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
   const [previewScale, setPreviewScale] = useState(1);
   const [previewHeight, setPreviewHeight] = useState(0);
@@ -178,13 +187,14 @@ function WebsiteStudio() {
         setSavedSettings(draft.settings);
         setSiteExists(draft.exists);
         setSavedExists(draft.exists);
+        setSelectedStartTemplate(getBusinessCategory(synced.organisation.businessType));
         setPublishedAt(pub.publishedAt);
         setScheduledAt(pub.scheduledAt);
         setIsDirty(false);
         setPendingFiles({});
         setErrorMsg('');
         setStatusMsg(
-          draft.exists ? 'Draft loaded from Mumo' : 'Synced from Mumo · tap Create website'
+          draft.exists ? 'Draft loaded from Mumo' : 'Synced from Mumo · choose a template to start'
         );
       } catch (err) {
         if (!active) return;
@@ -221,13 +231,14 @@ function WebsiteStudio() {
 
   const isSyncingCloud = Boolean(!isDemoMode && session && syncedUserId !== session.user.id);
   const resolvedInfo = resolveBusinessDetails(mumoData, settings);
+  const effectiveBusinessType = resolvedInfo.businessType;
   const missingRequirements = [
     resolvedInfo.address.trim() ? '' : 'A branch address',
     resolvedInfo.phone.trim() ? '' : 'A branch phone number',
   ].filter(Boolean);
 
-  const businessLabel = BUSINESS_TYPE_LABELS[mumoData.organisation.businessType];
-  const catalogueNoun = getCatalogueNoun(mumoData.organisation.businessType);
+  const businessLabel = BUSINESS_TYPE_LABELS[effectiveBusinessType];
+  const catalogueNoun = getCatalogueNoun(effectiveBusinessType);
   const isScheduledFuture = Boolean(scheduledAt && Date.parse(scheduledAt) > nowMs);
   const canPublish =
     siteExists && !isSyncingCloud && !isPublishing && !isSaving && missingRequirements.length === 0;
@@ -248,6 +259,7 @@ function WebsiteStudio() {
     setSavedSettings(loaded.settings);
     setSiteExists(loaded.exists);
     setSavedExists(loaded.exists);
+    setSelectedStartTemplate(getBusinessCategory(loaded.mumoData.organisation.businessType));
     setPublishedAt(loaded.publication.publishedAt);
     setScheduledAt(loaded.publication.scheduledAt);
     setPendingFiles({});
@@ -257,11 +269,34 @@ function WebsiteStudio() {
     setErrorMsg('');
   }
 
-  function handleCreateWebsite() {
+  function handleCreateWebsite(templateId: BusinessCategory = selectedStartTemplate) {
+    const tpl = WEBSITE_TEMPLATES.find((t) => t.id === templateId) ?? WEBSITE_TEMPLATES[0];
     const initial = createInitialWebsiteSettings(mumoData, { withDemoMedia: isDemoMode });
-    setSettings(initial);
-    setSavedSettings(initial);
+    const preset = getDefaultPreset(tpl.businessType);
+
+    const nextOverrides = { ...initial.businessOverrides };
+    if (tpl.businessType !== mumoData.organisation.businessType) {
+      nextOverrides.businessType = tpl.businessType;
+    }
+
+    const withTemplate: WebsiteSettings = {
+      ...initial,
+      businessOverrides: nextOverrides,
+      presetId: preset.id,
+      primaryColor: preset.primaryColor,
+      accentColor: preset.accentColor,
+      backgroundColor: preset.backgroundColor,
+      textColor: preset.textColor,
+      fontFamily: preset.fontFamily,
+      tagline: tpl.defaultTagline,
+      about: tpl.defaultAbout,
+      heroImageUrl: tpl.defaultHeroUrl,
+    };
+
+    setSettings(withTemplate);
+    setSavedSettings(withTemplate);
     setSiteExists(true);
+    setActiveTab('design');
     setIsDirty(true);
     setStatusMsg('');
     setErrorMsg('');
@@ -292,10 +327,40 @@ function WebsiteStudio() {
   }
 
   function handleImageUpload(slot: string, event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
+    if (slot.startsWith('item:')) {
+      const itemId = slot.slice(5);
+      const validUrls: string[] = [];
+      const newPending: Record<string, File> = {};
+
+      for (const file of files) {
+        const validationError = validateImageFile(file);
+        if (validationError) {
+          setErrorMsg(validationError);
+          continue;
+        }
+        const previewUrl = URL.createObjectURL(file);
+        validUrls.push(previewUrl);
+        newPending[`item:${itemId}::${previewUrl}`] = file;
+      }
+
+      if (validUrls.length > 0) {
+        setPendingFiles((prev) => ({ ...prev, ...newPending }));
+        const existing = settings.itemImages[itemId] ?? [];
+        updateSettings({
+          itemImages: {
+            ...settings.itemImages,
+            [itemId]: [...existing, ...validUrls],
+          },
+        });
+      }
+      return;
+    }
+
+    const file = files[0];
     const validationError = validateImageFile(file);
     if (validationError) {
       setErrorMsg(validationError);
@@ -309,10 +374,30 @@ function WebsiteStudio() {
       updateSettings({ logoUrl: previewUrl });
     } else if (slot === 'hero') {
       updateSettings({ heroImageUrl: previewUrl });
-    } else if (slot.startsWith('item:')) {
-      const itemId = slot.slice(5);
-      updateSettings({ itemImages: { ...settings.itemImages, [itemId]: previewUrl } });
     }
+  }
+
+  function handleRemoveItemImage(itemId: string, imageUrl: string) {
+    const current = settings.itemImages[itemId] ?? [];
+    const next = current.filter((url) => url !== imageUrl);
+    const nextMap = { ...settings.itemImages };
+    if (next.length > 0) {
+      nextMap[itemId] = next;
+    } else {
+      delete nextMap[itemId];
+    }
+
+    setPendingFiles((prev) => {
+      const copy = { ...prev };
+      delete copy[`item:${itemId}::${imageUrl}`];
+      return copy;
+    });
+
+    if (imageUrl.startsWith('blob:')) {
+      URL.revokeObjectURL(imageUrl);
+    }
+
+    updateSettings({ itemImages: nextMap });
   }
 
   async function persistDraft(): Promise<WebsiteSettings> {
@@ -462,14 +547,16 @@ function WebsiteStudio() {
     return <main className="loading-screen">Syncing Mumo POS data...</main>;
   }
 
+  // Put Template & design FIRST so the user selects template / business type first
   const tabs: Array<{ id: EditorTab; label: string; icon: 'store' | 'sparkle' | 'menu' }> = [
+    { id: 'design', label: 'Template & design', icon: 'sparkle' },
     { id: 'business', label: 'Business & hours', icon: 'store' },
-    { id: 'design', label: 'Brand & design', icon: 'sparkle' },
     { id: 'catalogue', label: `${catalogueNoun} & items`, icon: 'menu' },
     { id: 'highlights', label: 'Highlights', icon: 'sparkle' },
   ];
 
-const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-site'}`;
+  const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-site'}`;
+
   return (
     <div className="studio-shell">
       <div className="studio-dark-stage">
@@ -487,13 +574,13 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
           <div className="studio-nav-right">
             <div
               className="studio-workspace-pill"
-              title={`${mumoData.organisation.businessName} · ${mumoData.branch.branchName}`}
+              title={`${resolvedInfo.businessName} · ${resolvedInfo.branchName}`}
             >
               <span className="studio-workspace-avatar">
-                {mumoData.organisation.businessName.slice(0, 1).toUpperCase()}
+                {resolvedInfo.businessName.slice(0, 1).toUpperCase()}
               </span>
               <span className="studio-workspace-label">
-                {mumoData.organisation.businessName} · {mumoData.branch.branchName}
+                {resolvedInfo.businessName} · {resolvedInfo.branchName}
               </span>
             </div>
 
@@ -559,7 +646,7 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
               <span className="studio-amber-dot" />
               <span>
                 {isDemoMode
-                  ? 'Demo Pitch Workspace · Synced with Mumo POS'
+                  ? `Demo Pitch Workspace · ${businessLabel}`
                   : `Connected to Mumo POS · ${businessLabel}`}
               </span>
             </div>
@@ -569,8 +656,8 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
             </h1>
 
             <p className="studio-hero-subtitle">
-              {getTemplateSubtitle(mumoData.organisation.businessType)} Every edit updates the live
-              preview instantly without changing your Mumo POS data.
+              {getTemplateSubtitle(effectiveBusinessType)} Every edit updates the live preview
+              instantly without changing your Mumo POS data.
             </p>
 
             <div className="studio-hero-cta-row">
@@ -578,7 +665,7 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                 <button
                   type="button"
                   className="studio-pill-orange studio-pill-lg"
-                  onClick={handleCreateWebsite}
+                  onClick={() => handleCreateWebsite(selectedStartTemplate)}
                 >
                   <Icon name="plus" size={16} />
                   <span>Create website</span>
@@ -645,7 +732,9 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                 {(
                   [
                     ['restaurant', 'Restaurant'],
-                    ['salon', 'Health & Beauty'],
+                    ['salon', 'Salon & Beauty'],
+                    ['hotel', 'Hotel'],
+                    ['hospital', 'Hospital'],
                     ['retail', 'Retail'],
                   ] as const
                 ).map(([key, label]) => (
@@ -682,7 +771,7 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
             <div className="editor-card-heading">
               <div>
                 <h2>Website settings</h2>
-                <p>Mumo data loads automatically. Customise anything for the website only.</p>
+                <p>Select your template first, then customise details for the website only.</p>
               </div>
               <span className="auto-template-label">{businessLabel} template</span>
             </div>
@@ -707,6 +796,15 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                 </div>
 
                 <div className="editor-content">
+                  {activeTab === 'design' && (
+                    <DesignPanel
+                      data={mumoData}
+                      settings={settings}
+                      updateSettings={updateSettings}
+                      onImageUpload={handleImageUpload}
+                    />
+                  )}
+
                   {activeTab === 'business' && (
                     <BusinessPanel
                       data={mumoData}
@@ -719,15 +817,6 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                     />
                   )}
 
-                  {activeTab === 'design' && (
-                    <DesignPanel
-                      data={mumoData}
-                      settings={settings}
-                      updateSettings={updateSettings}
-                      onImageUpload={handleImageUpload}
-                    />
-                  )}
-
                   {activeTab === 'catalogue' && (
                     <div id="catalogue">
                       <CataloguePanel
@@ -735,6 +824,7 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                         settings={settings}
                         updateSettings={updateSettings}
                         onImageUpload={handleImageUpload}
+                        onRemoveItemImage={handleRemoveItemImage}
                       />
                     </div>
                   )}
@@ -785,15 +875,37 @@ const liveSiteHref = `${import.meta.env.BASE_URL}s/${settings.siteSlug || 'mumo-
                 <div className="create-site-icon">
                   <Icon name="sparkle" size={22} />
                 </div>
-                <h3>Your website starts here</h3>
+                <h3>Choose your business template first</h3>
                 <p>
-                  We synced your {businessLabel.toLowerCase()} from Mumo. Tap Create website and
-                  we will build the layout, menu and contact page automatically.
+                  Select the template model that fits your business, then tap Create website to
+                  build your layout automatically.
                 </p>
+
+                <div className="template-picker-grid create-site-templates">
+                  {WEBSITE_TEMPLATES.map((tpl) => {
+                    const isSelected = selectedStartTemplate === tpl.id;
+                    return (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        className={`template-option-card ${isSelected ? 'selected' : ''}`}
+                        onClick={() => setSelectedStartTemplate(tpl.id)}
+                      >
+                        <div className="template-option-head">
+                          <strong>{tpl.title}</strong>
+                          <span className="template-option-badge">{tpl.badge}</span>
+                        </div>
+                        <small>{tpl.description}</small>
+                      </button>
+                    );
+                  })}
+                </div>
+
                 <button
                   type="button"
                   className="studio-pill-orange studio-pill-lg"
-                  onClick={handleCreateWebsite}
+                  style={{ marginTop: 18 }}
+                  onClick={() => handleCreateWebsite(selectedStartTemplate)}
                 >
                   <Icon name="plus" size={15} />
                   <span>Create website</span>
