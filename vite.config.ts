@@ -3,5 +3,5 @@ import react from '@vitejs/plugin-react';
 
 export default defineConfig({
   plugins: [react()],
-  base: '/mumo_website_studio/',
+base: process.env.VERCEL ? '/' : '/mumo_website_studio/',
 });
