@@ -538,30 +538,33 @@ export async function loadPublishedWebsite(
   const cleanSlug = slugify(siteSlug);
   if (!cleanSlug) return null;
 
-  if (isSupabaseConfigured && supabase) {
-    const { data, error } = await supabase.rpc('get_published_site', {
-      p_address: cleanSlug,
-    });
-    if (error) throw new Error(error.message);
-    if (!data) return null;
-    const rawPayload = data as PublishedWebsitePayload;
-    const extracted = extractCustomMeta(
-      rawPayload.settings?.itemOverrides as Record<string, unknown> | undefined
-    );
-    return {
-      ...rawPayload,
-      settings: mergeSettingsWithDefaults(
-        {
-          ...rawPayload.settings,
-          itemOverrides: extracted.itemOverrides,
-          customItems: rawPayload.settings?.customItems ?? extracted.customItems,
-          customGroups: rawPayload.settings?.customGroups ?? extracted.customGroups,
-        },
-        rawPayload
-      ),
-    };
+if (isSupabaseConfigured && supabase) {
+    try {
+      const { data, error } = await supabase.rpc('get_published_site', {
+        p_address: cleanSlug,
+      });
+      if (!error && data) {
+        const rawPayload = data as PublishedWebsitePayload;
+        const extracted = extractCustomMeta(
+          rawPayload.settings?.itemOverrides as Record<string, unknown> | undefined
+        );
+        return {
+          ...rawPayload,
+          settings: mergeSettingsWithDefaults(
+            {
+              ...rawPayload.settings,
+              itemOverrides: extracted.itemOverrides,
+              customItems: rawPayload.settings?.customItems ?? extracted.customItems,
+              customGroups: rawPayload.settings?.customGroups ?? extracted.customGroups,
+            },
+            rawPayload
+          ),
+        };
+      }
+    } catch {
+      // Fall back to local demo published sites
+    }
   }
-
   const publishedMap = readJsonStorage<Record<string, DemoPublicationRecord>>(
     DEMO_PUBLISHED_STORAGE_KEY,
     {}

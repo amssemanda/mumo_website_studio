@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
-import type { Session } from '@supabase/supabase-js';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import {
   BusinessPanel,
   CataloguePanel,
@@ -9,7 +8,7 @@ import {
 import { Icon } from './components/Icons';
 import { PublicSite } from './components/PublicSite';
 import { WebsitePreview } from './components/WebsitePreview';
-import { DEMO_PROFILES, type DemoProfileKey } from './data/demoData';
+import { type DemoProfileKey } from './data/demoData';
 import { createInitialWebsiteSettings } from './data/demoWebsite';
 import {
   BUSINESS_TYPE_LABELS,
@@ -19,18 +18,11 @@ import {
   getTemplateSubtitle,
 } from './data/presets';
 import { getDefaultPreset } from './lib/presets';
-import { isSupabaseConfigured, supabase } from './lib/supabase';
 import {
-  ensureMumoWorkspaceProvisioned,
-  fetchMumoEditorData,
   loadDemoWorkspace,
-  loadPublicationStatus,
-  loadWebsiteDraft,
   publishDemoWebsite,
-  publishWebsiteSnapshot,
   resolveBusinessDetails,
   saveDemoDraft,
-  saveWebsiteDraft,
   validateImageFile,
 } from './lib/website';
 import type { BusinessCategory, MumoWorkspaceData, WebsiteSettings } from './types';
@@ -74,47 +66,31 @@ export function App() {
 }
 
 function WebsiteStudio() {
-  const isDemoMode = !isSupabaseConfigured;
-
-  // Auth state (used only when Supabase is configured)
-  const [session, setSession] = useState<Session | null>(null);
-  const [authReady, setAuthReady] = useState(isDemoMode);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [authError, setAuthError] = useState('');
-  const [isSigningIn, setIsSigningIn] = useState(false);
-
-  // Workspace & draft state
   const [demoProfile, setDemoProfile] = useState<DemoProfileKey>('restaurant');
-  const [mumoData, setMumoData] = useState<MumoWorkspaceData>(() =>
-    isDemoMode ? loadDemoWorkspace('restaurant').mumoData : DEMO_PROFILES.restaurant
+  const [mumoData, setMumoData] = useState<MumoWorkspaceData>(
+    () => loadDemoWorkspace('restaurant').mumoData
   );
-  const [settings, setSettings] = useState<WebsiteSettings>(() =>
-    isDemoMode
-      ? loadDemoWorkspace('restaurant').settings
-      : createInitialWebsiteSettings(DEMO_PROFILES.restaurant, { withDemoMedia: false })
+  const [settings, setSettings] = useState<WebsiteSettings>(
+    () => loadDemoWorkspace('restaurant').settings
   );
-  const [savedSettings, setSavedSettings] = useState<WebsiteSettings>(() =>
-    isDemoMode
-      ? loadDemoWorkspace('restaurant').settings
-      : createInitialWebsiteSettings(DEMO_PROFILES.restaurant, { withDemoMedia: false })
+  const [savedSettings, setSavedSettings] = useState<WebsiteSettings>(
+    () => loadDemoWorkspace('restaurant').settings
   );
-  const [siteExists, setSiteExists] = useState(() =>
-    isDemoMode ? loadDemoWorkspace('restaurant').exists : false
+  const [siteExists, setSiteExists] = useState(
+    () => loadDemoWorkspace('restaurant').exists
   );
-  const [savedExists, setSavedExists] = useState(() =>
-    isDemoMode ? loadDemoWorkspace('restaurant').exists : false
+  const [savedExists, setSavedExists] = useState(
+    () => loadDemoWorkspace('restaurant').exists
   );
   const [selectedStartTemplate, setSelectedStartTemplate] = useState<BusinessCategory>('food');
   const [isDirty, setIsDirty] = useState(false);
-  const [syncedUserId, setSyncedUserId] = useState<string | null>(null);
 
   // Publication state
-  const [publishedAt, setPublishedAt] = useState<string | null>(() =>
-    isDemoMode ? loadDemoWorkspace('restaurant').publication.publishedAt : null
+  const [publishedAt, setPublishedAt] = useState<string | null>(
+    () => loadDemoWorkspace('restaurant').publication.publishedAt
   );
-  const [scheduledAt, setScheduledAt] = useState<string | null>(() =>
-    isDemoMode ? loadDemoWorkspace('restaurant').publication.scheduledAt : null
+  const [scheduledAt, setScheduledAt] = useState<string | null>(
+    () => loadDemoWorkspace('restaurant').publication.scheduledAt
   );
   const [publishAtInput, setPublishAtInput] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -132,85 +108,12 @@ function WebsiteStudio() {
   const [statusMsg, setStatusMsg] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [isPublishing, setIsPublishing] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Periodic clock tick for scheduled publish badge
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
 
-  // Initialize Supabase Auth listener
-  useEffect(() => {
-    if (!supabase) return;
-    let active = true;
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSession(data.session);
-      setAuthReady(true);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, nextSession) => {
-      if (!active) return;
-      setSession(nextSession);
-      setAuthReady(true);
-      if (!nextSession) {
-        setSyncedUserId(null);
-      }
-    });
-
-    return () => {
-      active = false;
-      subscription.unsubscribe();
-    };
-  }, []);
-
-  // Load Mumo workspace + draft when authenticated
-  useEffect(() => {
-    if (!supabase || !session) return;
-    let active = true;
-    const userId = session.user.id;
-
-    async function loadCloudWorkspace() {
-      try {
-        await ensureMumoWorkspaceProvisioned();
-        const synced = await fetchMumoEditorData();
-        const draft = await loadWebsiteDraft(userId, synced);
-        const pub = await loadPublicationStatus(synced.branch.id);
-        if (!active) return;
-
-        setMumoData(synced);
-        setSettings(draft.settings);
-        setSavedSettings(draft.settings);
-        setSiteExists(draft.exists);
-        setSavedExists(draft.exists);
-        setSelectedStartTemplate(getBusinessCategory(synced.organisation.businessType));
-        setPublishedAt(pub.publishedAt);
-        setScheduledAt(pub.scheduledAt);
-        setIsDirty(false);
-        setPendingFiles({});
-        setErrorMsg('');
-        setStatusMsg(
-          draft.exists ? 'Draft loaded from Mumo' : 'Synced from Mumo · choose a template to start'
-        );
-      } catch (err) {
-        if (!active) return;
-        setErrorMsg(err instanceof Error ? err.message : 'Could not load Mumo workspace.');
-      } finally {
-        if (active) setSyncedUserId(userId);
-      }
-    }
-
-    void loadCloudWorkspace();
-    return () => {
-      active = false;
-    };
-  }, [session]);
-
-  // Keep live preview scaled cleanly to its container
   useEffect(() => {
     const stage = previewStageRef.current;
     if (!stage) return;
@@ -229,7 +132,6 @@ function WebsiteStudio() {
     return () => observer.disconnect();
   }, [device]);
 
-  const isSyncingCloud = Boolean(!isDemoMode && session && syncedUserId !== session.user.id);
   const resolvedInfo = resolveBusinessDetails(mumoData, settings);
   const effectiveBusinessType = resolvedInfo.businessType;
   const missingRequirements = [
@@ -241,7 +143,7 @@ function WebsiteStudio() {
   const catalogueNoun = getCatalogueNoun(effectiveBusinessType);
   const isScheduledFuture = Boolean(scheduledAt && Date.parse(scheduledAt) > nowMs);
   const canPublish =
-    siteExists && !isSyncingCloud && !isPublishing && !isSaving && missingRequirements.length === 0;
+    siteExists && !isPublishing && !isSaving && missingRequirements.length === 0;
 
   function updateSettings(patch: Partial<WebsiteSettings>) {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -251,7 +153,6 @@ function WebsiteStudio() {
   }
 
   function handleDemoProfileChange(nextKey: DemoProfileKey) {
-    if (!isDemoMode) return;
     const loaded = loadDemoWorkspace(nextKey);
     setDemoProfile(nextKey);
     setMumoData(loaded.mumoData);
@@ -271,7 +172,7 @@ function WebsiteStudio() {
 
   function handleCreateWebsite(templateId: BusinessCategory = selectedStartTemplate) {
     const tpl = WEBSITE_TEMPLATES.find((t) => t.id === templateId) ?? WEBSITE_TEMPLATES[0];
-    const initial = createInitialWebsiteSettings(mumoData, { withDemoMedia: isDemoMode });
+    const initial = createInitialWebsiteSettings(mumoData, { withDemoMedia: true });
     const preset = getDefaultPreset(tpl.businessType);
 
     const nextOverrides = { ...initial.businessOverrides };
@@ -309,21 +210,6 @@ function WebsiteStudio() {
     setSiteExists(savedExists);
     setStatusMsg('');
     setErrorMsg('');
-  }
-
-  async function handleRefreshFromMumo() {
-    if (isDemoMode) return;
-    setIsRefreshing(true);
-    setErrorMsg('');
-    try {
-      const synced = await fetchMumoEditorData();
-      setMumoData(synced);
-      setStatusMsg('Latest Mumo data loaded');
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Could not refresh Mumo data.');
-    } finally {
-      setIsRefreshing(false);
-    }
   }
 
   function handleImageUpload(slot: string, event: ChangeEvent<HTMLInputElement>) {
@@ -401,14 +287,7 @@ function WebsiteStudio() {
   }
 
   async function persistDraft(): Promise<WebsiteSettings> {
-    if (isDemoMode) {
-      const saved = await saveDemoDraft(demoProfile, mumoData, settings, pendingFiles, true);
-      return saved;
-    }
-    if (!session) {
-      throw new Error('Sign in to your Mumo workspace to save changes.');
-    }
-    return saveWebsiteDraft(session.user.id, mumoData.branch.id, settings, pendingFiles);
+    return saveDemoDraft(demoProfile, mumoData, settings, pendingFiles, true);
   }
 
   async function handleSaveDraft() {
@@ -455,9 +334,7 @@ function WebsiteStudio() {
         setIsDirty(false);
       }
 
-      const status = isDemoMode
-        ? publishDemoWebsite(mumoData, currentSettings, publishAtIso)
-        : await publishWebsiteSnapshot(mumoData.branch.id, publishAtIso);
+      const status = publishDemoWebsite(mumoData, currentSettings, publishAtIso);
 
       setPublishedAt(status.publishedAt);
       setScheduledAt(status.scheduledAt);
@@ -478,76 +355,6 @@ function WebsiteStudio() {
     await handlePublish(target.toISOString());
   }
 
-  async function handleSignIn(e: FormEvent) {
-    e.preventDefault();
-    if (!supabase) return;
-    setIsSigningIn(true);
-    setAuthError('');
-    const { error } = await supabase.auth.signInWithPassword({
-      email: loginEmail.trim(),
-      password: loginPassword,
-    });
-    if (error) setAuthError(error.message);
-    setIsSigningIn(false);
-  }
-
-  async function handleSignOut() {
-    if (!supabase) return;
-    await supabase.auth.signOut();
-  }
-
-  if (!authReady) {
-    return <main className="loading-screen">Connecting to Mumo POS...</main>;
-  }
-
-  if (!isDemoMode && !session) {
-    return (
-      <main className="auth-page">
-        <div className="auth-card">
-          <MumoBrandWordmark />
-          <div className="eyebrow">SETTINGS → WEBSITE STUDIO</div>
-          <h1>
-            Sign in to your <span>Mumo</span> workspace
-          </h1>
-          <p className="auth-description">
-            Use your Mumo POS account to build, customise, and publish your business website.
-          </p>
-          <form className="auth-form" onSubmit={(e) => void handleSignIn(e)}>
-            <label className="field">
-              <span>Email</span>
-              <input
-                type="email"
-                required
-                value={loginEmail}
-                onChange={(e) => setLoginEmail(e.target.value)}
-                placeholder="owner@business.ug"
-              />
-            </label>
-            <label className="field">
-              <span>Password</span>
-              <input
-                type="password"
-                required
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                placeholder="••••••••"
-              />
-            </label>
-            {authError && <p className="form-message error-message">{authError}</p>}
-            <button type="submit" className="button button-primary auth-submit" disabled={isSigningIn}>
-              {isSigningIn ? 'Signing in...' : 'Sign in'}
-            </button>
-          </form>
-        </div>
-      </main>
-    );
-  }
-
-  if (isSyncingCloud) {
-    return <main className="loading-screen">Syncing Mumo POS data...</main>;
-  }
-
-  // Put Template & design FIRST so the user selects template / business type first
   const tabs: Array<{ id: EditorTab; label: string; icon: 'store' | 'sparkle' | 'menu' }> = [
     { id: 'design', label: 'Template & design', icon: 'sparkle' },
     { id: 'business', label: 'Business & hours', icon: 'store' },
@@ -626,17 +433,6 @@ function WebsiteStudio() {
                 </button>
               </div>
             )}
-
-            {session && (
-              <button
-                type="button"
-                className="studio-signout-pill"
-                onClick={() => void handleSignOut()}
-                title={`Signed in as ${session.user.email ?? 'Owner'}`}
-              >
-                Sign out
-              </button>
-            )}
           </div>
         </header>
 
@@ -644,11 +440,7 @@ function WebsiteStudio() {
           <div className="studio-hero-main">
             <div className="studio-amber-badge">
               <span className="studio-amber-dot" />
-              <span>
-                {isDemoMode
-                  ? `Demo Pitch Workspace · ${businessLabel}`
-                  : `Connected to Mumo POS · ${businessLabel}`}
-              </span>
+              <span>Workspace Preview · {businessLabel}</span>
             </div>
 
             <h1>
@@ -725,34 +517,32 @@ function WebsiteStudio() {
             </div>
           </div>
 
-          {isDemoMode && (
-            <div className="studio-demo-panel">
-              <span className="studio-demo-label">Switch business type to preview</span>
-              <div className="demo-profile-switcher" role="group" aria-label="Demo business type">
-                {(
-                  [
-                    ['restaurant', 'Restaurant'],
-                    ['salon', 'Salon & Beauty'],
-                    ['hotel', 'Hotel'],
-                    ['hospital', 'Hospital'],
-                    ['retail', 'Retail'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className={`demo-pill ${demoProfile === key ? 'active' : ''}`}
-                    onClick={() => handleDemoProfileChange(key)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <span className="studio-demo-hint">
-                Drafts, uploaded photos &amp; live sites persist locally in this browser.
-              </span>
+          <div className="studio-demo-panel">
+            <span className="studio-demo-label">Switch business type to preview</span>
+            <div className="demo-profile-switcher" role="group" aria-label="Demo business type">
+              {(
+                [
+                  ['restaurant', 'Restaurant'],
+                  ['salon', 'Salon & Beauty'],
+                  ['hotel', 'Hotel'],
+                  ['hospital', 'Hospital'],
+                  ['retail', 'Retail'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`demo-pill ${demoProfile === key ? 'active' : ''}`}
+                  onClick={() => handleDemoProfileChange(key)}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-          )}
+            <span className="studio-demo-hint">
+              Drafts, uploaded photos &amp; live sites persist locally in this browser.
+            </span>
+          </div>
         </div>
       </div>
 
@@ -811,9 +601,9 @@ function WebsiteStudio() {
                       settings={settings}
                       updateSettings={updateSettings}
                       missingRequirements={missingRequirements}
-                      onRefresh={() => void handleRefreshFromMumo()}
-                      isRefreshing={isRefreshing}
-                      canRefreshFromMumo={!isDemoMode}
+                      onRefresh={() => {}}
+                      isRefreshing={false}
+                      canRefreshFromMumo={false}
                     />
                   )}
 
